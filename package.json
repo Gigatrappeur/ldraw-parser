@@ -1,6 +1,6 @@
 {
 	"name": "@gigatrappeur/ldraw-parser",
-	"version": "1.0.2",
+	"version": "1.1.0",
 	"description": "Un parser LDraw minimal pour Bun qui analyse des fichiers .ldr/.dat et fournit une géométrie plate (FlatGeometry).",
 	"author": "Gigatrappeur",
 	"homepage": "https://github.com/Gigatrappeur/ldraw-parser#readme",

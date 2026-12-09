@@ -84,6 +84,13 @@ export interface GeometryMesh {
 	a: GeometryVertex;
 	b: GeometryVertex;
 	c: GeometryVertex;
+	/**
+	 * Vrai si le triangle descend d'un sous-fichier dont le nom commence par
+	 * « stud » (étiquette « stud ») ; `false` sinon. Toujours renseignée par
+	 * le parser (optionnel dans le type pour ne pas casser les consommateurs
+	 * existants qui construisent leurs propres maillages).
+	 */
+	isStud?: boolean;
   }>;
   /** Texmap applied to this batch */
   texmap?: TexmapDefinition;

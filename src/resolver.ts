@@ -82,6 +82,15 @@ async function resolveFile(
  * @param edgeMap      – output edge accumulator
  * @param ctx          – resolver context
  */
+/**
+ * Le nom de base d'un fichier LDraw (« stud.dat » → « stud »), sans extension
+ * ni répertoire, en minuscules.
+ */
+function isStudName(file: string): boolean {
+	const base = file.replace(/[\\/]/g, "/").replace(/\.[^.]*$/, "").toLowerCase();
+	return base.startsWith("stud");
+}
+
 async function flattenFile(
 	file: LDrawFile,
 	matrix: Matrix4,
@@ -92,8 +101,13 @@ async function flattenFile(
 	edgeMap: Map<string, GeometryEdges>,
 	ctx: ResolverContext,
 	parentTexmap?: TexmapDefinition,
+	inStud = false,
 ): Promise<void> {
 	if (depth > ctx.maxDepth) return;
+
+	// On est dans un contexte « stud » si ce fichier (ou un ancêtre) est un
+	// sous-fichier dont le nom commence par « stud ».
+	const myContext = inStud || isStudName(file.name);
 
 	// Local BFC winding inherits from file certification
 	const fileWinding = file.meta.bfcWinding ?? "CCW";
@@ -141,6 +155,7 @@ async function flattenFile(
 					edgeMap,
 					ctx,
 					ref.texmap,
+					myContext,
 				);
 			}
 			continue;
@@ -177,7 +192,7 @@ async function flattenFile(
 			if (cmd.type === 3) {
 				const v0 = makeVertex(0), v1 = makeVertex(1), v2 = makeVertex(2);
 				const [a, b, c] = effectiveWinding === "CW" ? [v0, v2, v1] : [v0, v1, v2];
-				mesh.triangles.push({ a, b, c });
+				mesh.triangles.push({ a, b, c, isStud: myContext });
 			} else {
 				// Quad → 2 triangles (0,1,2) and (0,2,3)
 				const v0 = makeVertex(0), v1 = makeVertex(1), v2 = makeVertex(2), v3 = makeVertex(3);
@@ -185,8 +200,8 @@ async function flattenFile(
 					? [v0, v3, v2, v1]
 					: [v0, v1, v2, v3];
 				const p0 = pts[0]!, p1 = pts[1]!, p2 = pts[2]!, p3 = pts[3]!;
-				mesh.triangles.push({ a: p0, b: p1, c: p2 });
-				mesh.triangles.push({ a: p0, b: p2, c: p3 });
+				mesh.triangles.push({ a: p0, b: p1, c: p2, isStud: myContext });
+				mesh.triangles.push({ a: p0, b: p2, c: p3, isStud: myContext });
 			}
 			continue;
 		}
@@ -273,6 +288,8 @@ export async function flattenGeometry(
 		meshMap,
 		edgeMap,
 		ctx,
+		undefined,
+		isStudName(file.name),
 	);
 
 	const meshes = [...meshMap.values()];
