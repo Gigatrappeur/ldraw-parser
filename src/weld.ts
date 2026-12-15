@@ -2,7 +2,7 @@
 // LDraw Parser – Vertex welding & smooth normals
 // ============================================================
 
-import type { GeometryMesh } from "./types";
+import type { GeometryMesh, StudUnitTag } from "./types";
 
 export interface WeldOptions {
   /** Position tolerance for merging vertices (default: 1e-4) */
@@ -21,6 +21,13 @@ export interface WeldedMesh {
   indices:         Uint16Array | Uint32Array;
   texmapTexture?:  string;
   texmapKey?:      string;
+  /**
+   * Tag d'unité par triangle (voir StudUnitTag), dans le même ordre que les
+   * triangles d'entrée (le weld ne réordonne pas les triangles) ; `null` pour
+   * un triangle sans tag. Absent si aucun triangle n'est taggué. Aligné sur
+   * `indices.length / 3`.
+   */
+  triUnits?:       (StudUnitTag | null)[];
 }
 
 // ── Spatial hash ──────────────────────────────────────────────
@@ -164,6 +171,13 @@ export function weldMesh(mesh: GeometryMesh, opts: WeldOptions = {}): WeldedMesh
     }
   }
 
+  // Tags d'unités par triangle (ordre d'entrée conservé par le weld).
+  // Absent si aucun triangle n'est taggué, pour ne rien changer au maillage.
+  let triUnits: (StudUnitTag | null)[] | undefined;
+  if (mesh.triangles.some((t) => t.unit !== undefined)) {
+    triUnits = mesh.triangles.map((t) => t.unit ?? null);
+  }
+
   return {
     colorCode:    mesh.colorCode,
     positions:    new Float32Array(pos),
@@ -172,6 +186,7 @@ export function weldMesh(mesh: GeometryMesh, opts: WeldOptions = {}): WeldedMesh
     indices:      vc>65535 ? new Uint32Array(triIdx) : new Uint16Array(triIdx),
     texmapTexture: mesh.texmap?.texture,
     texmapKey:    mesh.texmap ? texmapKeyString(mesh.texmap) : undefined,
+    triUnits,
   };
 }
 
@@ -194,6 +209,19 @@ export function mergeWeldedMeshes(meshes: WeldedMesh[]): WeldedMesh[] {
     const hasUV=group[0]!.uvs!==null;
     const uvs=hasUV?new Float32Array(tv*2):null;
     const u32=tv>65535; const indices=u32?new Uint32Array(ti):new Uint16Array(ti);
+    // Tags d'unité : concaténation dans le même ordre que les indices ;
+    // un maillage sans tag contribue des `null` pour rester aligné.
+    const hasUnits=group.some((m)=>m.triUnits!==undefined);
+    let triUnits: (StudUnitTag | null)[] | undefined;
+    if (hasUnits) {
+      triUnits=new Array(ti/3);
+      let to=0;
+      for (const m of group) {
+        const n=m.indices.length/3;
+        for (let i=0;i<n;i++) triUnits[to+i]=m.triUnits?.[i] ?? null;
+        to+=n;
+      }
+    }
     let vo=0,io=0;
     for (const m of group) {
       const nv=m.positions.length/3;
@@ -202,7 +230,7 @@ export function mergeWeldedMeshes(meshes: WeldedMesh[]): WeldedMesh[] {
       for (let i=0;i<m.indices.length;i++) indices[io+i]=(m.indices[i]??0)+vo;
       vo+=nv; io+=m.indices.length;
     }
-    out.push({ colorCode:group[0]!.colorCode, positions, normals, uvs, indices, texmapTexture:group[0]!.texmapTexture, texmapKey: group[0]!.texmapKey });
+    out.push({ colorCode:group[0]!.colorCode, positions, normals, uvs, indices, texmapTexture:group[0]!.texmapTexture, texmapKey: group[0]!.texmapKey, triUnits });
   }
   return out;
 }

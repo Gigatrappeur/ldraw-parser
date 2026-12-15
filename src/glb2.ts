@@ -8,7 +8,7 @@
 // ============================================================
 
 import type { LDrawColor } from "./colors";
-import type { FlatGeometry, GeometryMesh } from "./types";
+import type { FlatGeometry, GeometryMesh, StudUnitTag } from "./types";
 import {
   weldGeometry,
   mergeWeldedMeshes,
@@ -55,6 +55,15 @@ export interface GlbOptionsV2 {
    * upside-down in viewers that expect Y-down coordinates. (default: false)
    */
   flipY?: boolean;
+  /**
+   * Tags d'unités par triangle (voir StudUnitTag) : sérialisés dans
+   * `extras.ldrawUnits` de chaque primitive — un accessor VEC3
+   * UNSIGNED_SHORT aligné sur les triangles (ligne = [index fichier, index
+   * instance, code direction] ; 0xFFFF = pas de tag) et la table des noms de
+   * fichiers. Activé par défaut ; `false` pour désactiver (GLB sans tags,
+   * identique aux versions précédentes).
+   */
+  units?: boolean;
 }
 
 // ── Utilities ─────────────────────────────────────────────────
@@ -87,6 +96,7 @@ function flatToWelded(mesh: GeometryMesh): WeldedMesh {
   const hasUV = n > 0 && mesh.triangles[0]?.a.uv !== undefined;
   const uvs = hasUV ? new Float32Array(n * 2) : null;
   const idx = n > 65535 ? new Uint32Array(n) : new Uint16Array(n);
+  let triUnits: (StudUnitTag | null)[] | undefined;
   let vi = 0, ui = 0;
   for (const tri of mesh.triangles) {
     const [nx, ny, nz] = computeFlat(
@@ -100,8 +110,11 @@ function flatToWelded(mesh: GeometryMesh): WeldedMesh {
       if (uvs) { uvs[ui++] = v.uv?.u ?? 0; uvs[ui++] = v.uv?.v ?? 0; }
       idx[vi] = vi; vi++;
     }
+    if (mesh.triangles.some((t) => t.unit !== undefined)) {
+      triUnits = mesh.triangles.map((t) => t.unit ?? null);
+    }
   }
-  return { colorCode: mesh.colorCode, positions: pos, normals: nor, uvs, indices: idx, texmapTexture: mesh.texmap?.texture, texmapKey: mesh.texmap ? texmapKeyString(mesh.texmap) : undefined };
+  return { colorCode: mesh.colorCode, positions: pos, normals: nor, uvs, indices: idx, texmapTexture: mesh.texmap?.texture, texmapKey: mesh.texmap ? texmapKeyString(mesh.texmap) : undefined, triUnits };
 }
 
 function texmapKeyString(t: { projection: string; texture: string; point1: {x:number;y:number;z:number}; point2: {x:number;y:number;z:number}; point3: {x:number;y:number;z:number}; angle?: number; angle1?: number; angle2?: number }): string {
@@ -304,7 +317,31 @@ export async function buildGltfPayload(
       const bv = addBV(ctx, new Uint8Array(wm.uvs.buffer, wm.uvs.byteOffset, wm.uvs.byteLength), ARRAY_BUF);
       attr["TEXCOORD_0"] = addAcc(ctx, bv, FLOAT, vc, "VEC2");
     }
-    ctx.primitives.push({ attributes: attr, indices: idxAcc, material: colMatMap.get(wm.colorCode) ?? 0, mode: TRIANGLES });
+    const prim: Record<string, unknown> = { attributes: attr, indices: idxAcc, material: colMatMap.get(wm.colorCode) ?? 0, mode: TRIANGLES };
+    // Tags d'unités par triangle (voir StudUnitTag) : un accessor VEC3
+    // UNSIGNED_SHORT par triangle, dans le même ordre que les indices, plus la
+    // table des noms de fichiers ; 0xFFFF partout = triangle sans tag.
+    if (opts.units !== false && wm.triUnits) {
+      const files: string[] = [];
+      const fileIdx = new Map<string, number>();
+      const rows = new Uint16Array(wm.triUnits.length * 3);
+      for (let t = 0; t < wm.triUnits.length; t++) {
+        const u = wm.triUnits[t];
+        let fi = 0xFFFF, ii = 0xFFFF, dc = 0xFFFF;
+        if (u) {
+          let f = fileIdx.get(u.file);
+          if (f === undefined) { f = files.length; files.push(u.file); fileIdx.set(u.file, f); }
+          fi = f;
+          ii = u.index;
+          dc = u.dir === "up" ? 0 : u.dir === "down" ? 1 : 2;
+        }
+        rows[t * 3] = fi; rows[t * 3 + 1] = ii; rows[t * 3 + 2] = dc;
+      }
+      const uBV  = addBV(ctx, new Uint8Array(rows.buffer, rows.byteOffset, rows.byteLength), ARRAY_BUF);
+      const uAcc = addAcc(ctx, uBV, UINT16, wm.triUnits.length, "VEC3");
+      prim["extras"] = { ldrawUnits: { accessor: uAcc, files } };
+    }
+    ctx.primitives.push(prim);
   }
 
   // JSON chunk

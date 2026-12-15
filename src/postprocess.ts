@@ -86,6 +86,8 @@ export function transformGeometry(
   const meshes: GeometryMesh[] = geometry.meshes.map((mesh) => ({
     ...mesh,
     triangles: mesh.triangles.map((tri) => ({
+      // Conserver les champs par triangle (isStud, unit…) : seule la position change.
+      ...tri,
       a: { ...tri.a, position: transformVec(tri.a.position) },
       b: { ...tri.b, position: transformVec(tri.b.position) },
       c: { ...tri.c, position: transformVec(tri.c.position) },
