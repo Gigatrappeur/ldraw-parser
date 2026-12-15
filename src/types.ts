@@ -77,6 +77,28 @@ export interface GeometryVertex {
   uv?: Vec2;
 }
 
+/**
+ * Direction d'une instance stud dans le repère de la pièce : direction de
+ * l'axe local −Y (le « doigt » du stud, de la base y=0 au chapeau y=−4).
+ * L'axe Y de LDraw pointe vers le bas : « up » = stud du dessus, « down » =
+ * tube du dessous, « side » = latéral.
+ */
+export type StudDirection = "up" | "down" | "side";
+
+/**
+ * Tag d'un triangle appartenant à une instance stud : une pose de type 1 d'un
+ * fichier dont le nom commence par « stud ». Toute la géométrie imbriquée dans
+ * la pose (primitives 4-4cyli.dat etc. comprises) porte ce tag.
+ */
+export interface StudUnitTag {
+	/** Nom de base du sous-fichier source, en minuscules, sans répertoire (ex. « stud4.dat »). */
+	file: string;
+	/** Index de l'instance dans la pièce, à partir de 0, dans l'ordre depth-first des poses de type 1. */
+	index: number;
+	/** Direction de l'axe local −Y de l'instance dans le repère de la pièce. */
+	dir: StudDirection;
+}
+
 export interface GeometryMesh {
   /** Unique color code of this mesh group — resolve via FlatGeometry.colorTable */
   colorCode: number;
@@ -91,6 +113,13 @@ export interface GeometryMesh {
 	 * existants qui construisent leurs propres maillages).
 	 */
 	isStud?: boolean;
+	/**
+	 * Tag de l'instance stud auquel ce triangle appartient (voir StudUnitTag) ;
+	 * absent si le triangle ne descend pas d'une pose stud*. Toujours renseigné
+	 * par le parser le cas échéant (optionnel dans le type pour ne pas casser
+	 * les consommateurs existants qui construisent leurs propres maillages).
+	 */
+	unit?: StudUnitTag;
   }>;
   /** Texmap applied to this batch */
   texmap?: TexmapDefinition;

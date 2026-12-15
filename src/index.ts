@@ -21,6 +21,8 @@ export type {
 	FlatGeometry,
 	GeometryMesh,
 	GeometryVertex,
+	StudDirection,
+	StudUnitTag,
 } from "./types";
 
 // ── Parser options ────────────────────────────────────────────

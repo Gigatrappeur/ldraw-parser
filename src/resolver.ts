@@ -7,7 +7,7 @@ import { IDENTITY, normalizeFileName, aabbEmpty, aabbExpand, aabbFinalize } from
 import type { ColorTable, LDrawColor } from "./colors";
 import { LDrawPart } from "./ldraw-part";
 import { projectTexmap } from "./texture";
-import type { FlatGeometry, GeometryEdges, GeometryMesh, GeometryVertex, Matrix4, TexmapDefinition, Vec3 } from "./types";
+import type { FlatGeometry, GeometryEdges, GeometryMesh, GeometryVertex, Matrix4, StudDirection, StudUnitTag, TexmapDefinition, Vec3 } from "./types";
 
 // ── Types ─────────────────────────────────────────────────────
 
@@ -81,6 +81,8 @@ async function resolveFile(
  * @param meshMap      – output mesh accumulator
  * @param edgeMap      – output edge accumulator
  * @param ctx          – resolver context
+ * @param unit         – tag de l'instance stud hérité par la géométrie de ce fichier
+ * @param unitCounter  – compteur d'index d'instances stud, par pièce
  */
 /**
  * Le nom de base d'un fichier LDraw (« stud.dat » → « stud »), sans extension
@@ -89,6 +91,24 @@ async function resolveFile(
 function isStudName(file: string): boolean {
 	const base = file.replace(/[\\/]/g, "/").replace(/\.[^.]*$/, "").toLowerCase();
 	return base.startsWith("stud");
+}
+
+/**
+ * Direction d'une instance stud : l'axe local −Y (le « doigt » du stud, de la
+ * base y=0 au chapeau y=−4) transformé par la matrice de pose. L'axe Y de
+ * LDraw pointe vers le bas : ny < 0 → le stud pointe vers le haut (« up ») ;
+ * ny > 0 → il pointe vers le bas (« down », tube du dessous) ; sinon latéral
+ * (« side »).
+ */
+function studDirection(matrix: Matrix4): StudDirection {
+	// Matrice column-major : la colonne 1 vaut (m[4], m[5], m[6]) ; la
+	// direction transformée de (0,−1,0) est −colonne 1, donc sa composante Y
+	// est −m[5].
+	const ny = -matrix[5];
+	const eps = 1e-6;
+	if (ny < -eps) return "up";
+	if (ny > eps) return "down";
+	return "side";
 }
 
 async function flattenFile(
@@ -102,6 +122,8 @@ async function flattenFile(
 	ctx: ResolverContext,
 	parentTexmap?: TexmapDefinition,
 	inStud = false,
+	unit?: StudUnitTag,
+	unitCounter?: { next: number },
 ): Promise<void> {
 	if (depth > ctx.maxDepth) return;
 
@@ -123,6 +145,19 @@ async function flattenFile(
 		if (cmd.type === 1) {
 			const ref = cmd;
 			const childMatrix = multiplyMatrices(matrix, ref.transform);
+			// Une pose de type 1 d'un fichier dont le nom commence par « stud »
+			// ouvre une nouvelle instance stud (taguée avec son nom de base, son
+			// index dans la pièce et sa direction). Sinon on propage l'unité
+			// englobante : les primitives imbriquées dans un stud.dat
+			// (4-4cyli.dat etc.) appartiennent à cette instance.
+			let childUnit = unit;
+			if (isStudName(ref.file)) {
+				childUnit = {
+					file: ref.file.replace(/[\\/]/g, "/").split("/").pop()!.toLowerCase(),
+					index: unitCounter ? unitCounter.next++ : 0,
+					dir: studDirection(childMatrix),
+				};
+			}
 			const childInvert = ref.inverted ? !localInvert : localInvert;
 
 			// Resolve colour for child
@@ -156,6 +191,8 @@ async function flattenFile(
 					ctx,
 					ref.texmap,
 					myContext,
+					childUnit,
+					unitCounter,
 				);
 			}
 			continue;
@@ -192,7 +229,7 @@ async function flattenFile(
 			if (cmd.type === 3) {
 				const v0 = makeVertex(0), v1 = makeVertex(1), v2 = makeVertex(2);
 				const [a, b, c] = effectiveWinding === "CW" ? [v0, v2, v1] : [v0, v1, v2];
-				mesh.triangles.push({ a, b, c, isStud: myContext });
+				mesh.triangles.push({ a, b, c, isStud: myContext, unit });
 			} else {
 				// Quad → 2 triangles (0,1,2) and (0,2,3)
 				const v0 = makeVertex(0), v1 = makeVertex(1), v2 = makeVertex(2), v3 = makeVertex(3);
@@ -200,8 +237,8 @@ async function flattenFile(
 					? [v0, v3, v2, v1]
 					: [v0, v1, v2, v3];
 				const p0 = pts[0]!, p1 = pts[1]!, p2 = pts[2]!, p3 = pts[3]!;
-				mesh.triangles.push({ a: p0, b: p1, c: p2, isStud: myContext });
-				mesh.triangles.push({ a: p0, b: p2, c: p3, isStud: myContext });
+				mesh.triangles.push({ a: p0, b: p1, c: p2, isStud: myContext, unit });
+				mesh.triangles.push({ a: p0, b: p2, c: p3, isStud: myContext, unit });
 			}
 			continue;
 		}
@@ -278,6 +315,8 @@ export async function flattenGeometry(
 ): Promise<FlatGeometry> {
 	const meshMap = new Map<string, GeometryMesh>();
 	const edgeMap = new Map<string, GeometryEdges>();
+	// Compteur d'instances stud par pièce (index à partir de 0, ordre depth-first).
+	const unitCounter = { next: 0 };
 
 	await flattenFile(
 		file,
@@ -290,6 +329,8 @@ export async function flattenGeometry(
 		ctx,
 		undefined,
 		isStudName(file.name),
+		undefined,
+		unitCounter,
 	);
 
 	const meshes = [...meshMap.values()];
